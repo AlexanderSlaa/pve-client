@@ -14,7 +14,7 @@ import Storage from "./api/storage";
 import type {AnyArgs, API, MethodKey, Params, Ret} from "./api";
 import Version from "./api/version";
 import {Display, type DisplayOptions} from "./helpers/Display";
-import {Terminal} from "./helpers/Terminal";
+import {Terminal, type TerminalOptions} from "./helpers/Terminal";
 import {TimerPulledEventEmitter} from "./helpers/TimerPulledEventEmitter";
 
 
@@ -241,14 +241,14 @@ export class Client {
     };
 
     public readonly helpers = {
-        terminal: (vmid: string | number): Terminal => {
-            if ("apiToken" in this.opts) {
-                throw new Error(
-                    "Terminal helper requires username/password auth in Proxmox and is not supported with API tokens."
-                );
-            }
-            return new Terminal(vmid, this);
-        },
+        /**
+         * xterm.js terminal helper (`termproxy`): a VM's serial port, or a container's console.
+         *
+         * Works with ticket sessions and with API tokens. A token needs qemu-server 9.1.7 /
+         * pve-container 6.1.3 or newer on the node: older termproxy refuses token-owned tickets, and
+         * the session then ends with `TERMINAL_SIGN_IN_REFUSED`.
+         */
+        terminal: (vmid: string | number, options?: TerminalOptions): Terminal => new Terminal(vmid, this, options),
         /**
          * noVNC display helper. Pass `{ticket}` to reuse a vncproxy ticket created earlier
          * (e.g. by another process), so the browser's VNC password still matches.
@@ -414,6 +414,11 @@ export class Client {
         return `PVEAuthCookie=${this.auth.ticket}`;
     }
 
+    /** The `agent` the client was created with (CA, certificate checks), also used by the console helpers. */
+    httpsAgent(): Agent | undefined {
+        return this.opts.agent;
+    }
+
     tokenAuthorizationHeader(): string | undefined {
         if (!("apiToken" in this.opts)) return undefined;
         return this.opts.apiToken.startsWith("PVEAPIToken=")
@@ -563,8 +568,9 @@ export type {StorageAPI} from "./api/storage";
 export type {VersionAPI} from "./api/version";
 export {Display, DisplaySession} from "./helpers/Display";
 export type {DisplayConnectionInfo, DisplayOpenOptions, DisplayOptions, DisplayPipe, DisplayTicket} from "./helpers/Display";
-export {Terminal, TerminalSession, TerminalState} from "./helpers/Terminal";
-export type {TerminalConnectionInfo, TerminalOpenOptions, TerminalPipe, TerminalTicket} from "./helpers/Terminal";
+export {Terminal, TerminalSession, TerminalState, TERMINAL_SIGN_IN_REFUSED} from "./helpers/Terminal";
+export type {SerialPort, TerminalConnectionInfo, TerminalOpenOptions, TerminalOptions, TerminalPipe, TerminalTicket} from "./helpers/Terminal";
+export type {GuestLocation, GuestType} from "./helpers/resolveRunningVm";
 
 function parseChallenge(ticket: string): unknown {
     const at = ticket.indexOf("!tfa!");
