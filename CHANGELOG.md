@@ -1,3 +1,10 @@
+# [1.8.0](https://github.com/AlexanderSlaa/pve-client/compare/v1.7.0...v1.8.0) (2026-12-02)
+
+
+### Features
+
+* **helpers:** token terminals, serial port choice, known guest location, verified TLS ([#7](https://github.com/AlexanderSlaa/pve-client/issues/7)) ([8012b56](https://github.com/AlexanderSlaa/pve-client/commit/8012b565787dad82bd1bc1a1f0bbb8b830645224))
+
 # [1.7.0](https://github.com/AlexanderSlaa/pve-client/compare/v1.6.0...v1.7.0) (2026-11-14)
 
 
