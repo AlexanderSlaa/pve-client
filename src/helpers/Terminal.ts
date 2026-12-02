@@ -1,9 +1,34 @@
 import EventEmitter from "node:events";
 import type {Client} from "../index";
 import WS, {type RawData} from "ws";
-import {resolveRunningVm} from "./resolveRunningVm";
+import {type GuestLocation, resolveRunningVm} from "./resolveRunningVm";
+import {websocketTls} from "./websocketTls";
 
 type VMType = "qemu" | "lxc";
+
+/** A VM serial port `termproxy` can attach to. */
+export type SerialPort = "serial0" | "serial1" | "serial2" | "serial3";
+
+export type TerminalOptions = {
+    /** The guest's node and type, when known: skips the `/cluster/resources` lookup. */
+    location?: GuestLocation;
+    /**
+     * VM only: the serial port to attach to. Defaults to `serial0`; pass the one the guest's console
+     * uses (for `vga: serialN`, that N). Containers have no serial ports and ignore it.
+     */
+    serial?: SerialPort;
+};
+
+/**
+ * Why `termproxy` closed the terminal before it said OK: it refused the ticket. With an API token
+ * that is the Proxmox VE version: termproxy verifies token-owned tickets only since qemu-server
+ * 9.1.7 and pve-container 6.1.3 (it then passes `--vncticket-endpoint`; older versions check the
+ * ticket as a password at `/access/ticket`, which tokens fail with "401 authentication failure").
+ */
+export const TERMINAL_SIGN_IN_REFUSED =
+    "Proxmox closed the terminal during sign-in. Check that the account has VM.Console on the guest. " +
+    "API tokens need qemu-server 9.1.7 / pve-container 6.1.3 or newer on the node (an up-to-date Proxmox VE 9); " +
+    "on older nodes sign in with a user name and password instead.";
 
 type SocketBuildResult = {
     info: TerminalConnectionInfo;
@@ -45,6 +70,10 @@ export type TerminalPipe = {
 } & EventEmitter;
 
 export type TerminalOpenOptions = {
+    /**
+     * Verify the server certificate. Defaults to the client's `agent` (as for API requests), or
+     * Node's default (verify) without one. Set `false` only for a trusted self-signed server.
+     */
     rejectUnauthorized?: boolean;
     pipeTo?: TerminalPipe;
     reconnect?: boolean;
@@ -169,9 +198,13 @@ export class TerminalSession extends EventEmitter<{
 
         socket.on("close", () => {
             this.clearTimers();
+            // Closed after the sign-in was sent and before termproxy said OK: the ticket was refused.
+            // Trying again would only be refused again (every reconnect interval, forever by default).
+            const refused = this.state === TerminalState.CONNECTING && !this.manuallyClosed;
+            if (refused) this.emit("error", new Error(TERMINAL_SIGN_IN_REFUSED));
             this.emit("close");
 
-            if (this.manuallyClosed) {
+            if (this.manuallyClosed || refused) {
                 this.setState(TerminalState.DISCONNECTED);
                 return;
             }
@@ -240,7 +273,8 @@ export class Terminal {
 
     constructor(
         private readonly vmid: string | number,
-        private readonly client: Client
+        private readonly client: Client,
+        private readonly options: TerminalOptions = {}
     ) {
     }
 
@@ -251,7 +285,7 @@ export class Terminal {
     async createTicket(): Promise<TerminalTicket> {
         const vm = await this.getRunningVm();
         const requestBody = vm.type === "qemu"
-            ? {serial: "serial0"}
+            ? {serial: this.options.serial ?? "serial0"}
             : undefined;
         const ticket = await this.client.request(
             `/nodes/{node}/${vm.type}/{vmid}/termproxy`,
@@ -294,21 +328,21 @@ export class Terminal {
         const session = new TerminalSession(
             async () => {
                 const info = await this.getConnectionInfo();
-                const cookie = this.client.sessionCookie();
-                if (!cookie) {
-                    throw new Error("Missing authenticated session cookie. Did you call login()?");
-                }
-
                 const wsUrl = new URL(info.websocketUrl);
                 const originProtocol = wsUrl.protocol === "wss:" ? "https:" : "http:";
-                const origin = `${originProtocol}//${wsUrl.host}`;
+                const headers: Record<string, string> = {Origin: `${originProtocol}//${wsUrl.host}`};
+
+                const cookie = this.client.sessionCookie();
+                if (cookie) headers.Cookie = cookie;
+                const token = this.client.tokenAuthorizationHeader();
+                if (token) headers.Authorization = token;
+                if (!headers.Cookie && !headers.Authorization) {
+                    throw new Error("Missing websocket authentication (session cookie or API token). Did you call login()?");
+                }
 
                 const socket = new WS(info.websocketUrl, {
-                    headers: {
-                        Cookie: cookie,
-                        Origin: origin,
-                    },
-                    rejectUnauthorized: options.rejectUnauthorized ?? false,
+                    headers,
+                    ...websocketTls(this.client, info.websocketUrl, options.rejectUnauthorized),
                 });
 
                 return {info, socket};
@@ -329,6 +363,6 @@ export class Terminal {
     }
 
     private getRunningVm() {
-        return resolveRunningVm(this.client, this.vmid, "terminal");
+        return resolveRunningVm(this.client, this.vmid, "terminal", this.options.location);
     }
 }

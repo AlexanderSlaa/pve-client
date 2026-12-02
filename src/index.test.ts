@@ -200,16 +200,15 @@ describe("Client", () => {
         });
     });
 
-    it("rejects terminal helper for API tokens", () => {
+    it("creates the terminal helper for API tokens too", () => {
         const client = new Client({
             baseUrl: "https://pve.local",
             apiToken: "token",
             fetch: vi.fn(),
         });
 
-        expect(() => client.helpers.terminal(101)).toThrow(
-            "Terminal helper requires username/password auth in Proxmox and is not supported with API tokens."
-        );
+        // termproxy verifies token-owned tickets on current Proxmox VE (qemu-server 9.1.7, pve-container 6.1.3).
+        expect(() => client.helpers.terminal(101)).not.toThrow();
     });
 
     it("uses the VM serial console when creating a qemu terminal ticket", async () => {

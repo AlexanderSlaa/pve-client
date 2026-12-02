@@ -7,11 +7,14 @@ function requireEnv(name: string): string {
     return value;
 }
 
+// An API token, or a user name and password. A token needs qemu-server 9.1.7 / pve-container 6.1.3 or newer on the node.
+const token = process.env["PVE_API_TOKEN"]?.trim();
 const client = new Client({
     baseUrl: requireEnv("PVE_BASE_URL"),
-    username: requireEnv("PVE_USERNAME"),
-    password: requireEnv("PVE_PASSWORD"),
-    realm: process.env['PVE_REALM']?.trim() || "pam",
+    ...(token
+        ? {apiToken: token}
+        : {username: requireEnv("PVE_USERNAME"), password: requireEnv("PVE_PASSWORD"), realm: process.env["PVE_REALM"]?.trim() || "pam"}),
+    // Self-signed lab certificate: the console websocket follows this agent too.
     agent: new Agent({rejectUnauthorized: false}),
 });
 
@@ -19,11 +22,12 @@ async function main() {
     const vmid = process.argv[2] ?? process.env.PVE_VMID;
     if (!vmid) throw new Error("Provide VMID as first argument or set PVE_VMID in .env");
 
-    await client.login();
+    if (!token) await client.login();
 
-    const terminal = client.helpers.terminal(vmid);
+    const serial = process.env["PVE_SERIAL"]?.trim() as "serial0" | "serial1" | "serial2" | "serial3" | undefined;
+    const terminal = client.helpers.terminal(vmid, serial ? {serial} : {});
     const info = await terminal.getConnectionInfo();
-    const session = await terminal.open({rejectUnauthorized: false});
+    const session = await terminal.open();
 
     const onResize = () => {
         const cols = process.stdout.columns ?? 80;
