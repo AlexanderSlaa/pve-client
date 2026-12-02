@@ -1,7 +1,8 @@
 import EventEmitter from "node:events";
 import type {Client} from "../index";
 import WS, {type RawData} from "ws";
-import {type GuestType, resolveRunningVm} from "./resolveRunningVm";
+import {type GuestLocation, type GuestType, resolveRunningVm} from "./resolveRunningVm";
+import {websocketTls} from "./websocketTls";
 
 type VMType = GuestType;
 
@@ -36,9 +37,15 @@ export type DisplayOptions = {
      * opened with the same vncproxy; creating a new one would not match.
      */
     ticket?: DisplayTicket;
+    /** The guest's node and type, when known: skips the `/cluster/resources` lookup. */
+    location?: GuestLocation;
 };
 
 export type DisplayOpenOptions = {
+    /**
+     * Verify the server certificate. Defaults to the client's `agent` (as for API requests), or
+     * Node's default (verify) without one. Set `false` only for a trusted self-signed server.
+     */
     rejectUnauthorized?: boolean;
     pipeTo?: DisplayPipe;
 };
@@ -107,6 +114,7 @@ export class DisplaySession extends EventEmitter<{
 
 export class Display {
     private cachedTicket?: DisplayTicket;
+    private readonly location?: GuestLocation;
 
     constructor(
         private readonly vmid: string | number,
@@ -114,6 +122,7 @@ export class Display {
         options: DisplayOptions = {}
     ) {
         this.cachedTicket = options.ticket;
+        this.location = options.location;
     }
 
     get ticket(): DisplayTicket | undefined {
@@ -182,7 +191,7 @@ export class Display {
 
         const socket = new WS(info.websocketUrl, {
             headers,
-            rejectUnauthorized: options.rejectUnauthorized ?? false,
+            ...websocketTls(this.client, info.websocketUrl, options.rejectUnauthorized),
         });
 
         const session = new DisplaySession(socket);
@@ -193,6 +202,6 @@ export class Display {
     }
 
     private getRunningVm() {
-        return resolveRunningVm(this.client, this.vmid, "display");
+        return resolveRunningVm(this.client, this.vmid, "display", this.location);
     }
 }

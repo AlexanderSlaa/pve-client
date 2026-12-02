@@ -98,7 +98,7 @@ const client = new Client({
   baseUrl: "https://pve.example.com:8006",
   apiToken: "PVEAPIToken=root@pam!mytoken=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
 
-  // required only for self-signed certificates
+  // required only for self-signed certificates; the console helpers' websockets use it too
   agent: new Agent({ rejectUnauthorized: false }),
 });
 
@@ -142,7 +142,9 @@ const client = new Client({
 await client.login(); // exchanges credentials for a ticket + CSRF token
 ```
 
-> **Note:** Some Proxmox operations (VM console, terminal access) require ticket-based auth and are unavailable to API tokens regardless of permissions.
+> **Note:** The console helpers work with API tokens. The noVNC display always has; the terminal (`termproxy`) needs
+> qemu-server 9.1.7 / pve-container 6.1.3 or newer on the node (an up-to-date Proxmox VE 9). Older `termproxy` refuses
+> token-owned tickets, and the terminal session then ends with `TERMINAL_SIGN_IN_REFUSED`; use a user name and password there.
 
 ### Two-factor authentication
 
@@ -341,6 +343,25 @@ const session = await pve.helpers.display(100, {ticket}).open();
 session.pipe(browserSocket);
 ```
 
+### Terminal (xterm.js)
+
+`helpers.terminal(vmid)` attaches to a VM's serial port or a container's console through `termproxy`:
+
+```ts
+const terminal = pve.helpers.terminal(100, {
+  serial: "serial1",                        // VM only; defaults to serial0 (for `vga: serial1`, pass serial1)
+  location: { node: "pve1", type: "qemu" }, // optional: skips the /cluster/resources lookup
+});
+const session = await terminal.open();
+session.on("ready", () => session.write("uname -a\n"));
+session.on("data", (data) => process.stdout.write(data));
+session.on("error", (error) => console.error(error.message)); // e.g. TERMINAL_SIGN_IN_REFUSED
+```
+
+`helpers.display(vmid, { location })` takes the same `location`. Both helpers verify the server certificate like
+the API requests do: with the client's `agent`, or Node's default without one. Pass `rejectUnauthorized` to
+`open()` to choose otherwise.
+
 ## Task Monitoring
 
 Proxmox operations return a UPID (task ID). Use `client.task` to track completion:
@@ -442,7 +463,8 @@ npm run example/terminal -- 100
 npm run example/terminal
 ```
 
-Requires username/password auth. Press `Ctrl-]` to disconnect.
+Works with a token or a user name and password (a token needs qemu-server 9.1.7 / pve-container 6.1.3 or newer).
+Set `PVE_SERIAL=serial1` for another serial port. Press `Ctrl-]` to disconnect.
 
 ### Live task feed
 
@@ -459,7 +481,7 @@ PVE_BASE_URL=https://pve.example.com:8006
 # token auth (recommended)
 PVE_API_TOKEN=PVEAPIToken=root@pam!tokenid=secret
 
-# OR username/password (required for terminal)
+# OR username/password
 PVE_USERNAME=root
 PVE_PASSWORD=your-password
 PVE_REALM=pam
